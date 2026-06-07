@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aim Telemetry Stat Card Generator</title>
+<style>
+*{box-sizing:border-box}
+html,body{
+  margin:0;
+  background:#141414;
+  color:white;
+  font-family:Arial,sans-serif;
+  overflow:auto;
+}
+#app{
+  width:100%;
+  min-height:100vh;
+  padding:10px;
+}
+.controls{
+  width:100%;
+  max-width:1280px;
+  margin:0 auto 10px auto;
+  display:grid;
+  grid-template-columns:1fr 140px 140px;
+  gap:8px;
+}
+textarea{
+  width:100%;
+  height:125px;
+  resize:vertical;
+  background:#050505;
+  color:#eee;
+  border:1px solid #555;
+  border-radius:8px;
+  padding:10px;
+  font-family:Consolas,monospace;
+  font-size:12px;
+}
+button{
+  min-height:60px;
+  border:0;
+  border-radius:8px;
+  color:white;
+  font-weight:900;
+  font-size:15px;
+  cursor:pointer;
+  background:linear-gradient(135deg,#ff8a00,#ff2020);
+}
+#stage{
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  overflow:visible;
+  padding-bottom:24px;
+}
+canvas{
+  background:#050505;
+  display:block;
+  box-shadow:0 0 20px #000;
+  width:min(100%,1280px);
+  height:auto;
+  aspect-ratio:16/9;
+}
+@media(max-width:720px){
+  .controls{grid-template-columns:1fr}
+  button{min-height:44px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="controls">
+    <textarea id="input" placeholder="Paste Aim Telemetry report here..."></textarea>
+    <button id="generateBtn">GENERATE</button>
+    <button id="saveBtn">SAVE / OPEN PNG</button>
+  </div>
+  <div id="stage">
+    <canvas id="card" width="1280" height="720"></canvas>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+const canvas = document.getElementById("card");
+const ctx = canvas.getContext("2d");
+
+document.getElementById("generateBtn").addEventListener("click", render);
+document.getElementById("saveBtn").addEventListener("click", saveCard);
+
+function grab(text, re, fallback="0"){
+  const m = text.match(re);
+  return m ? m[1].trim() : fallback;
+}
+function getStyle(text){
+  const m = text.match(/Shooting Style:\s*(?:[^\w\n]*)?([A-Za-z ]+)\s*\(([\d.]+)%\)/i);
+  return m ? {name:m[1].trim(), pct:m[2]} : {name:"UNCLASSIFIED", pct:"0"};
+}
+function setFont(size, color="#fff", align="left", weight=900){
+  ctx.font = `${weight} ${size}px Arial Black, Impact, Arial, sans-serif`;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = "alphabetic";
+}
+function fit(text, x, y, w, size, color="#fff", align="left"){
+  let s = size;
+  text = String(text);
+  do{
+    setFont(s, color, align);
+    if(ctx.measureText(text).width <= w) break;
+    s--;
+  }while(s > 9);
+  ctx.fillText(text, x, y);
+}
+function rr(x,y,w,h,r,fill=true,stroke=false){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+  if(fill) ctx.fill();
+  if(stroke) ctx.stroke();
+}
+function panel(x,y,w,h,title,color){
+  const g = ctx.createLinearGradient(x,y,x,y+h);
+  g.addColorStop(0,"rgba(18,18,21,.97)");
+  g.addColorStop(1,"rgba(4,4,6,.97)");
+  ctx.fillStyle = g;
+  rr(x,y,w,h,10,true,false);
+
+  ctx.strokeStyle = "rgba(255,255,255,.34)";
+  ctx.lineWidth = 1.5;
+  rr(x,y,w,h,10,false,true);
+
+  ctx.strokeStyle = "rgba(255,255,255,.18)";
+  ctx.beginPath();
+  ctx.moveTo(x+18,y+44);
+  ctx.lineTo(x+w-18,y+44);
+  ctx.stroke();
+
+  fit(title,x+20,y+31,w-40,23,color,"left");
+}
+function stat(x,y,w,label,value,color="#ffc400"){
+  fit(label,x,y,w*.58,17,"#f5f5f5","left");
+  fit(value,x+w,y,w*.42,21,color,"right");
+}
+function bar(x,y,w,label,p,c1,c2){
+  fit(label,x,y,130,15,c1,"left");
+  ctx.fillStyle = "#333";
+  ctx.fillRect(x+145,y-13,w-200,13);
+
+  const pct = Math.max(0, Math.min(100, parseFloat(p)||0));
+  const g = ctx.createLinearGradient(x+145,y,x+w-55,y);
+  g.addColorStop(0,c1);
+  g.addColorStop(1,c2);
+  ctx.fillStyle = g;
+  ctx.fillRect(x+145,y-13,(w-200)*pct/100,13);
+
+  fit(p+"%",x+w,y,48,16,"#fff","right");
+}
+function bg(){
+  ctx.clearRect(0,0,1280,720);
+
+  const b = ctx.createLinearGradient(0,0,0,720);
+  b.addColorStop(0,"#050505");
+  b.addColorStop(.55,"#090909");
+  b.addColorStop(1,"#020202");
+  ctx.fillStyle = b;
+  ctx.fillRect(0,0,1280,720);
+
+  const glow = ctx.createRadialGradient(640,20,40,640,20,650);
+  glow.addColorStop(0,"rgba(255,100,0,.18)");
+  glow.addColorStop(1,"rgba(255,100,0,0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0,0,1280,720);
+
+  ctx.fillStyle = "rgba(255,255,255,.035)";
+  for(let y=0;y<720;y+=8){
+    for(let x=0;x<1280;x+=8){
+      ctx.fillRect(x,y,1,1);
+    }
+  }
+
+  ctx.strokeStyle = "rgba(255,255,255,.22)";
+  ctx.lineWidth = 1.5;
+  rr(12,12,1256,696,10,false,true);
+}
+function render(){
+  const t = document.getElementById("input").value;
+
+  const style = getStyle(t);
+  const loaded = style.name !== "UNCLASSIFIED";
+
+  const speed = grab(t,/Speed Demon\s*.*?([\d.]+)%/i,"0");
+  const wild = grab(t,/Wild Swinger\s*.*?([\d.]+)%/i,"0");
+  const threat = grab(t,/Threat Hunter\s*.*?([\d.]+)%/i,"0");
+
+  const bestSplit = grab(t,/Best Split:\s*([\d.]+)\s*ms/i,"0.0");
+  const burst = grab(t,/Best 1-Second Burst:\s*(\d+)\s*shots/i, grab(t,/(\d+)\s*shots in 1 second/i,"0"));
+  const shots = grab(t,/Shots:\s*(\d+)/i,"0");
+  const reloads = grab(t,/Reloads:\s*(\d+)/i,"0");
+
+  const smooth = grab(t,/Smooth Shots \(SS\):\s*(\d+)/i,"0");
+  const wobbleShots = grab(t,/Wobble Shots \(WS\):\s*(\d+)/i,"0");
+  const sightShots = grab(t,/Sight Block Shots \(SB\):\s*(\d+)/i,"0");
+  const wobbleRate = grab(t,/Wobble:\s*([\d.]+)%/i,"0.0");
+  const sightRate = grab(t,/Sight Block:\s*([\d.]+)%/i,"0.0");
+
+  const dist = grab(t,/\/\s*([\d.]+)\s*inches/i,"0.00");
+  const habitPct = grab(t,/Long Right Overswing\s*(?:at)?\s*([\d.]+)%/i, grab(t,/LROS:\s*([\d.]+)%/i,"0"));
+
+  const earlyPct = grab(t,/Early Reload:\s*([\d.]+)%/i,"0.0");
+  const onPct = grab(t,/On-Time Reload:\s*([\d.]+)%/i,"0.0");
+  const latePct = grab(t,/Late Reload:\s*([\d.]+)%/i,"0.0");
+  const avgSplit = grab(t,/Average Split:\s*([\d.]+)\s*ms/i,"0.0");
+
+  bg();
+
+  fit("◎ AIM TELEMETRY SHOOTING REPORT ◎",640,44,850,24,"#e8e8e8","center");
+  fit("🔥",275,118,80,58,"#ff8a00","center");
+
+  const grad = ctx.createLinearGradient(350,72,350,130);
+  grad.addColorStop(0,"#ffb000");
+  grad.addColorStop(.55,"#ff4400");
+  grad.addColorStop(1,"#c40000");
+
+  fit(style.name.toUpperCase(),610,122,475,60,grad,"center");
+  fit(style.pct+"%",945,122,170,60,"#f5f5f5","center");
+  fit(loaded ? "FAST, AGGRESSIVE, AND RELENTLESS." : "PASTE TELEMETRY DATA AND GENERATE REPORT.",640,158,740,22,"#d8d8d8","center");
+
+  panel(50,200,335,155,"⚡ PERFORMANCE","#ff3030");
+  stat(72,250,290,"BEST SPLIT",bestSplit+" MS","#ffc400");
+  stat(72,296,290,"BEST BURST",burst+" SHOTS","#ffc400");
+  stat(72,337,290,"SHOTS / RELOADS",shots+" / "+reloads,"#ffc400");
+
+  panel(50,375,335,145,"🎯 AIM QUALITY","#2f8cff");
+  stat(72,425,290,"SMOOTH",smooth,"#2f8cff");
+  stat(72,468,290,"WOBBLE",wobbleShots+" / "+wobbleRate+"%","#2f8cff");
+  stat(72,507,290,"SIGHT BLOCK",sightShots+" / "+sightRate+"%","#2f8cff");
+
+  panel(420,200,440,160,"★ FASTEST BURST ★","#ffffff");
+  ctx.strokeStyle = "rgba(255,32,32,.85)";
+  ctx.lineWidth = 2;
+  rr(420,200,440,160,10,false,true);
+  fit(burst,640,300,150,76,"#fff","center");
+  fit("SHOTS",640,342,250,36,"#fff","center");
+  fit("IN 1 SECOND",640,370,260,23,"#ff2020","center");
+
+  panel(420,380,440,172,"〽 MOVEMENT ANALYSIS","#77e82a");
+  fit("LASER PATH DISTANCE",640,427,360,17,"#ddd","center");
+  fit(dist,640,478,335,42,"#77e82a","center");
+  fit("INCHES",640,505,160,18,"#fff","center");
+
+  ctx.strokeStyle = "rgba(255,255,255,.16)";
+  ctx.beginPath();
+  ctx.moveTo(445,518);
+  ctx.lineTo(835,518);
+  ctx.stroke();
+
+  const habitText = parseFloat(habitPct)>0 ? "LONG RIGHT OVERSWING" : "NONE DETECTED";
+  fit("BIGGEST HABIT",445,543,190,16,"#ddd","left");
+  fit(habitText,445,565,280,21,"#77e82a","left");
+  fit(habitPct+"%",835,565,80,27,"#fff","right");
+
+  panel(895,200,335,155,"☯ STYLE MIX","#b442ff");
+  bar(915,255,292,"SPEED DEMON",speed,"#ff8a00","#ff2020");
+  bar(915,303,292,"WILD SWINGER",wild,"#a13cff","#d735ff");
+  bar(915,342,292,"THREAT HUNTER",threat,"#55dd22","#8fff4f");
+
+  panel(895,375,335,145,"↻ RELOAD DISCIPLINE","#ffc400");
+  stat(915,428,290,"EARLY",earlyPct+"%","#77e82a");
+  stat(915,474,290,"ON-TIME",onPct+"%","#ff8a00");
+  stat(915,512,290,"LATE",latePct+"%","#ff2020");
+
+  panel(50,570,1180,95,"★ COACHING NOTE","#ffc400");
+  ctx.strokeStyle = "#ffc400";
+  ctx.lineWidth = 2;
+  rr(50,570,1180,95,10,false,true);
+
+  fit("COACHING NOTE",185,626,245,25,"#ffc400","center");
+  fit(loaded ? "YOUR SPEED IS YOUR GREATEST WEAPON." : "PASTE TELEMETRY DATA TO BEGIN.",335,616,585,22,"#ff8a00","left");
+  fit(loaded ? "Reduce LONG RIGHT OVERSWING without sacrificing pace." : "No report loaded yet. Generate a card after pasting stats.",335,644,570,17,"#fff","left");
+  fit("KEEP THE SPEED.",1035,616,280,25,"#fff","center");
+  fit("TRIM THE OVERSWING.",1035,648,320,25,"#ff2020","center");
+
+  fit("AVG SPLIT: "+avgSplit+" MS",1220,700,230,15,"#aaa","right");
+}
+
+async function saveCard(){
+  render();
+
+  canvas.toBlob(async function(blob){
+    if(!blob){
+      openPngTab();
+      return;
+    }
+
+    // Best method for GitHub Pages on Chrome/Edge:
+    // opens a real Save As dialog instead of using the browser download shelf.
+    if(window.showSaveFilePicker){
+      try{
+        const handle = await window.showSaveFilePicker({
+          suggestedName: "aim_telemetry_stat_card_1280x720.png",
+          types: [{
+            description: "PNG Image",
+            accept: {"image/png": [".png"]}
+          }]
+        });
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        return;
+      }catch(err){
+        // User canceled or browser blocked file picker.
+        // Fall through to open-in-tab method.
+      }
+    }
+
+    // Safer fallback: open image in a new tab.
+    // User can right-click / long-press and save the image manually.
+    openPngTab();
+  }, "image/png");
+}
+
+function openPngTab(){
+  const image = canvas.toDataURL("image/png");
+  const win = window.open("");
+  if(win){
+    win.document.open();
+    win.document.write(`
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>Aim Telemetry PNG</title>
+        <style>
+          body{
+            margin:0;
+            background:#111;
+            color:white;
+            font-family:Arial,sans-serif;
+            text-align:center;
+            padding:16px;
+          }
+          img{
+            max-width:100%;
+            height:auto;
+            border:1px solid #333;
+            box-shadow:0 0 20px #000;
+          }
+          .note{
+            margin-bottom:12px;
+            color:#ddd;
+            font-size:16px;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="note">Right-click the image and choose <b>Save image as...</b></div>
+        <img src="${image}" alt="Aim Telemetry Stat Card">
+      </body>
+      </html>
+    `);
+    win.document.close();
+  }else{
+    alert("Popup blocked. Allow popups for this page, then click SAVE PNG again.");
+  }
+}
+
+window.addEventListener("load", render);
+</script>
+</body>
+</html>
